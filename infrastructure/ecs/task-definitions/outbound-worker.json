@@ -1,0 +1,44 @@
+{
+  "family": "orderflow-outbound-worker",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/orderflow-task-role",
+  "containerDefinitions": [
+    {
+      "name": "outbound-worker",
+      "image": "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/orderflow-worker:latest",
+      "essential": true,
+      "environment": [
+        { "name": "NODE_ENV",      "value": "production" },
+        { "name": "WORKER_TYPE",   "value": "outbound" },
+        { "name": "SERVICE_NAME",  "value": "orderflow-outbound-worker" },
+        { "name": "AWS_REGION",    "value": "us-east-1" }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:ssm:us-east-1:ACCOUNT_ID:parameter/orderflow/DATABASE_URL"
+        },
+        {
+          "name": "REDIS_URL",
+          "valueFrom": "arn:aws:ssm:us-east-1:ACCOUNT_ID:parameter/orderflow/REDIS_URL"
+        },
+        {
+          "name": "EVENTBRIDGE_BUS",
+          "valueFrom": "arn:aws:ssm:us-east-1:ACCOUNT_ID:parameter/orderflow/EVENTBRIDGE_BUS"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group":         "/orderflow/outbound-worker",
+          "awslogs-region":        "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

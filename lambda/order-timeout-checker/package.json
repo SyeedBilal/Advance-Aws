@@ -1,0 +1,9 @@
+{
+  "name": "order-timeout-checker",
+  "version": "1.0.0",
+  "description": "Lambda: finds orders stuck in PROCESSING and marks them TIMED_OUT",
+  "main": "index.js",
+  "dependencies": {
+    "pg": "^8.12.0"
+  }
+}

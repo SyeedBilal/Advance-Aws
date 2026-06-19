@@ -1,0 +1,156 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# OrderFlow — Local Docker Compose
+#
+# Services:
+#   postgres         → PostgreSQL 15 (swap endpoint → RDS for Phase 1)
+#   redis            → Redis 7 with streams (swap endpoint → ElastiCache for Phase 1)
+#   backend          → Node.js API (runs on EC2 / ECS for Phase 1 & 2)
+#   inbound-worker   → Redis Streams inbound consumer (separate ECS service in Phase 2)
+#   outbound-worker  → Redis Streams outbound consumer (separate ECS service in Phase 2)
+#   frontend         → React app served by Nginx
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: orderflow-postgres
+    environment:
+      POSTGRES_DB: orderflow
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d orderflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - orderflow-net
+
+  # ── Redis (Streams) ────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: orderflow-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - orderflow-net
+
+  # ── Backend API ────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: orderflow-api
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgres://admin:secret@postgres:5432/orderflow
+      REDIS_URL: redis://redis:6379
+      SERVICE_NAME: orderflow-api
+      # AWS vars — leave empty for local, fill in for Phase 1
+      AWS_REGION: ""
+      EVENTBRIDGE_BUS: ""
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - orderflow-net
+    restart: unless-stopped
+
+  # ── Inbound Stream Worker ──────────────────────────────────────────────────
+  # Reads from orderflow:inbound → validates → pushes to orderflow:outbound
+  # In Phase 2: becomes its own ECS Fargate service (scale independently)
+  inbound-worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile.worker
+    container_name: orderflow-inbound-worker
+    environment:
+      NODE_ENV: development
+      WORKER_TYPE: inbound
+      DATABASE_URL: postgres://admin:secret@postgres:5432/orderflow
+      REDIS_URL: redis://redis:6379
+      SERVICE_NAME: orderflow-inbound-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    networks:
+      - orderflow-net
+    restart: unless-stopped
+
+  # ── Outbound Stream Worker ─────────────────────────────────────────────────
+  # Reads from orderflow:outbound → finalizes order → publishes to EventBridge
+  # In Phase 2: becomes its own ECS Fargate service (scale independently)
+  outbound-worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile.worker
+    container_name: orderflow-outbound-worker
+    environment:
+      NODE_ENV: development
+      WORKER_TYPE: outbound
+      DATABASE_URL: postgres://admin:secret@postgres:5432/orderflow
+      REDIS_URL: redis://redis:6379
+      SERVICE_NAME: orderflow-outbound-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    networks:
+      - orderflow-net
+    restart: unless-stopped
+
+  # ── Frontend (React + Nginx) ───────────────────────────────────────────────
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+      args:
+        # In Phase 1: set to http://<EC2_IP>:4000 or http://<ALB_DNS>
+        VITE_API_URL: ""
+    container_name: orderflow-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - orderflow-net
+    restart: unless-stopped
+
+# ── Volumes ──────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:
+    name: orderflow-pgdata
+  redisdata:
+    name: orderflow-redisdata
+
+# ── Networks ─────────────────────────────────────────────────────────────────
+networks:
+  orderflow-net:
+    name: orderflow-net
+    driver: bridge

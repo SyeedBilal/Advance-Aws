@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inbound-worker
+  namespace: orderflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inbound-worker
+  template:
+    metadata:
+      labels:
+        app: inbound-worker
+    spec:
+      containers:
+        - name: worker
+          image: ${WORKER_IMAGE_URI}
+          envFrom:
+            - configMapRef:
+                name: orderflow-config
+            - secretRef:
+                name: orderflow-secrets
+          env:
+            - name: SERVICE_NAME
+              value: "orderflow-inbound-worker"
+            - name: WORKER_TYPE
+              value: "inbound"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: outbound-worker
+  namespace: orderflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: outbound-worker
+  template:
+    metadata:
+      labels:
+        app: outbound-worker
+    spec:
+      containers:
+        - name: worker
+          image: ${WORKER_IMAGE_URI}
+          envFrom:
+            - configMapRef:
+                name: orderflow-config
+            - secretRef:
+                name: orderflow-secrets
+          env:
+            - name: SERVICE_NAME
+              value: "orderflow-outbound-worker"
+            - name: WORKER_TYPE
+              value: "outbound"
